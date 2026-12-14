@@ -1822,6 +1822,51 @@
     };
 
     window.backupData = () => { const blob = new Blob([JSON.stringify(state)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'LoonPond_Backup.json'; a.click(); };
+
+    // Export one CSV row per player game inside the chosen date range.
+    // Empty dates include every game, so the button also works as a full export.
+    window.exportGamesByDate = (m = mode) => {
+        const fromEl = document.getElementById('exportFrom'), toEl = document.getElementById('exportTo');
+        const fromVal = fromEl ? fromEl.value : '', toVal = toEl ? toEl.value : '';
+        const from = fromVal ? new Date(fromVal + 'T00:00:00') : null;
+        const to = toVal ? new Date(toVal + 'T23:59:59.999') : null;
+        if (from && to && from > to) return window.smAlert('The start date must be on or before the end date.');
+        const recordDate = (r) => {
+            if (r.timestamp) return new Date(r.timestamp);
+            const p = String(r.date || '').split(/[\/\.-]/).map(Number);
+            if (p.length !== 3 || p.some(isNaN)) return null;
+            const a = p[0], b = p[1], y = p[2];
+            return a > 12 ? new Date(y, b - 1, a) : new Date(y, a - 1, b);
+        };
+        const sessions = state.sessions || [];
+        const rows = (state.history || [])
+            .filter(r => r.mode === m)
+            .map(r => ({ r, d: recordDate(r) }))
+            .filter(x => x.d && (!from || x.d >= from) && (!to || x.d <= to))
+            .sort((x, y) => x.d - y.d || String(x.r.sessionId).localeCompare(String(y.r.sessionId)) || (x.r.gameNum || 0) - (y.r.gameNum || 0));
+        if (!rows.length) return window.smAlert('No games found in that date range.');
+        const shoesPerGame = m === 'DOUBLES' ? 30 : 50;
+        const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [['Date','Mode','Match','Game','Team','Opponent','Team 1 Score','Team 2 Score','Player','Points','Ringers','Shoes','Result','Playoff','Tournament'].map(q).join(',')];
+        rows.forEach(({ r, d }) => {
+            const s = sessions.find(x => x.id === r.sessionId);
+            const g = s ? ((s.fullData || []).find(x => x.gameNum === r.gameNum) || {}) : {};
+            const t1Keys = s && s.isManual ? ['p1','p2','p5'] : ['p1','p2'];
+            const onT1 = t1Keys.some(k => cleanN(g[k]) === cleanN(r.player));
+            lines.push([
+                d.toLocaleDateString(), m, s ? s.name : '', r.gameNum || '',
+                s ? (onT1 ? s.t1Name : s.t2Name) : '', s ? (onT1 ? s.t2Name : s.t1Name) : '',
+                g.s1 ?? '', g.s2 ?? '', r.player, r.score ?? '', r.ringers ?? '',
+                r.shoes || shoesPerGame, r.result || '', r.isPlayoff ? 'Yes' : 'No', r.isTournament ? 'Yes' : 'No'
+            ].map(q).join(','));
+        });
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `LoonPond_${m}_Games_${fromVal || 'All'}_to_${toVal || 'All'}.csv`;
+        a.click();
+        window.smAlert(`Exported ${rows.length} player game rows.`);
+    };
     window.handleRestore = (e) => { const file = e.target.files[0]; if(!file) return; const reader = new FileReader(); reader.onload = async (ev) => { try { state = JSON.parse(ev.target.result); await save(); location.reload(); } catch(err) { window.smAlert("Invalid file."); } }; reader.readAsText(file); };
     
     // End-of-season archive: keep every player/team name, carry the new
@@ -3070,7 +3115,7 @@
                 let gHtml = (s.fullData || []).map((g, idx) => `<div class="flex justify-between items-center bg-gray-100 p-2 mb-1 text-[10px] font-bold uppercase"><span>G${g.gameNum}: ${g.s1}-${g.s2} ${g.isPlayoff ? '(PLAYOFF)' : ''}</span><button onclick="window.editPastGame(${s.id}, ${idx})" class="text-sky-600 font-black no-print">Edit</button></div>`).join('');
                 return `<div class="bg-white p-3 shadow mb-3 font-black uppercase text-xs"><span>${s.date} - ${s.name} ${s.isManual ? '[M]' : ''}</span><div class="float-right no-print ml-2"><button onclick="window.deleteSession(${s.id})" class="text-red-600 mr-4">Delete Session</button><button onclick="window.printHistoryEntry(${s.id})" class="text-sky-600">Print Sheets</button></div>${gHtml}</div>`;
             }).join('') || `<p class="p-10 text-center opacity-40 italic text-zinc-500">No league history found</p>`;
-            content.innerHTML = `<div class="p-4"><h2 class="text-sky-500 font-black italic uppercase mb-4">Series History</h2>${sessionHtml}</div>`;
+            content.innerHTML = `<div class="p-4"><div class="bg-white p-4 shadow mb-4 no-print"><h3 class="text-[10px] font-black uppercase tracking-widest mb-2">Export Games by Date Range</h3><div class="grid grid-cols-2 gap-2"><div><label class="block text-[9px] font-black uppercase">From</label><input id="exportFrom" type="date" class="w-full p-3 border text-sm font-bold text-black"></div><div><label class="block text-[9px] font-black uppercase">To</label><input id="exportTo" type="date" class="w-full p-3 border text-sm font-bold text-black"></div></div><button onclick="window.exportGamesByDate('${mode}')" class="w-full mt-2 bg-black text-white p-4 font-black uppercase text-[10px]">Export CSV</button><p class="text-[9px] font-black uppercase text-zinc-500 mt-2">Leave a date empty to include all games. The file opens in Excel.</p></div><h2 class="text-sky-500 font-black italic uppercase mb-4">Series History</h2>${sessionHtml}</div>`;
         } else if (view === 'NHPA') {
             const cfg = state.nhpa[mode] || {};
             const pq = cfg.patchQty || {};
